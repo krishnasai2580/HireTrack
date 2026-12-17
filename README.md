@@ -1,4 +1,5 @@
 # HireTrack
+<<<<<<< HEAD
 
 HireTrack is a campus placement and recruitment platform. Phase 1 sets up a React website, a Java REST API, MySQL connection settings, and the first role-based screens.
 
@@ -86,3 +87,6 @@ If MySQL is stopped or the database/account has not been created, the API cannot
 ## Phase 1 boundaries
 
 The login and registration forms validate required browser fields but do not create accounts or authenticate users. Dashboard figures are sample content. The public /api/health endpoint reports that the backend process responds; it does not test MySQL connectivity. Authentication, real data and the placement workflows belong to later phases.
+=======
+HireTrack is a smart placement and recruitment management platform connecting students, graduates, recruiters, and administrators through a secure, centralized job application and campus recruitment system.
+>>>>>>> origin/main
