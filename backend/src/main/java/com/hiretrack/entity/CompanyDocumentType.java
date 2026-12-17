@@ -1,0 +1,10 @@
+package com.hiretrack.entity;
+
+public enum CompanyDocumentType {
+    CERTIFICATE_OF_INCORPORATION,
+    LLP_REGISTRATION_CERTIFICATE,
+    GST_CERTIFICATE,
+    REGISTERED_ADDRESS_PROOF,
+    AUTHORIZATION_LETTER,
+    OTHER
+}
