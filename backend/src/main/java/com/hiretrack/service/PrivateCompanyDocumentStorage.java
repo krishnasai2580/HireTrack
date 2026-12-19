@@ -12,19 +12,33 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.hiretrack.exception.InvalidOperationException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
-/** Private file-system storage; configured directory is never served as a web resource. */
+/** Private verification document storage backed by the local filesystem or private R2 objects. */
 @Component
 public class PrivateCompanyDocumentStorage {
     public static final long MAX_FILE_SIZE = CompanyVerificationDocument.MAX_FILE_SIZE;
+    private static final String R2_PREFIX = "verification-documents";
     private final Path root;
+    private final R2PrivateObjectStore r2;
 
+    @Autowired
     public PrivateCompanyDocumentStorage(
-            @Value("${hiretrack.company-documents.storage-dir:./private-company-documents}") String storageDirectory) {
+            @Value("${hiretrack.company-documents.storage-dir:./private-company-documents}") String storageDirectory,
+            @Value("${hiretrack.storage.provider:local}") String provider,
+            ObjectProvider<R2PrivateObjectStore> r2ObjectStore) {
         root = Path.of(storageDirectory).toAbsolutePath().normalize();
+        this.r2 = selectR2(provider, r2ObjectStore);
+    }
+
+    /** Local-only constructor retained for isolated storage tests and callers. */
+    public PrivateCompanyDocumentStorage(String storageDirectory) {
+        root = Path.of(storageDirectory).toAbsolutePath().normalize();
+        this.r2 = null;
     }
 
     public StoredDocument store(MultipartFile upload) {
@@ -45,10 +59,16 @@ public class PrivateCompanyDocumentStorage {
         validateExtension(filename, detectedType);
         String key = UUID.randomUUID().toString();
         try {
-            Files.createDirectories(root);
-            Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            if (r2 != null) {
+                r2.put(R2_PREFIX, key, content, detectedType);
+            } else {
+                Files.createDirectories(root);
+                Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            }
             return new StoredDocument(key, filename, detectedType, content.length, checksum(content));
         } catch (IOException exception) {
+            throw new DocumentStorageException();
+        } catch (RuntimeException exception) {
             throw new DocumentStorageException();
         } finally {
             java.util.Arrays.fill(content, (byte) 0);
@@ -57,18 +77,29 @@ public class PrivateCompanyDocumentStorage {
 
     public byte[] read(String key) {
         try {
-            return Files.readAllBytes(resolve(key));
-        } catch (IOException | IllegalArgumentException exception) {
+            UUID.fromString(key);
+            return r2 != null ? r2.read(R2_PREFIX, key) : Files.readAllBytes(resolve(key));
+        } catch (IOException | RuntimeException exception) {
             throw new DocumentStorageException();
         }
     }
 
     public void delete(String key) {
         try {
-            Files.deleteIfExists(resolve(key));
-        } catch (IOException | IllegalArgumentException exception) {
+            UUID.fromString(key);
+            if (r2 != null) r2.delete(R2_PREFIX, key);
+            else Files.deleteIfExists(resolve(key));
+        } catch (IOException | RuntimeException exception) {
             throw new DocumentStorageException();
         }
+    }
+
+    private static R2PrivateObjectStore selectR2(String provider, ObjectProvider<R2PrivateObjectStore> store) {
+        if ("local".equalsIgnoreCase(provider)) return null;
+        if (!"r2".equalsIgnoreCase(provider)) throw new IllegalStateException("FILE_STORAGE_PROVIDER must be local or r2.");
+        R2PrivateObjectStore configured = store.getIfAvailable();
+        if (configured == null) throw new IllegalStateException("R2 storage is enabled but not configured.");
+        return configured;
     }
 
     private Path resolve(String key) {

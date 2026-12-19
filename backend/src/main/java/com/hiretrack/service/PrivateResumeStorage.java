@@ -13,18 +13,33 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
-/** Private PDF resume storage. Stored files are never exposed as web resources. */
+/** Private PDF resume storage backed by the local filesystem or private R2 objects. */
 @Component
 public class PrivateResumeStorage {
     public static final long MAX_FILE_SIZE = StudentProfile.MAX_RESUME_FILE_SIZE;
+    private static final String R2_PREFIX = "resumes";
     private final Path root;
+    private final R2PrivateObjectStore r2;
 
-    public PrivateResumeStorage(@Value("${hiretrack.resume.storage-dir:${hiretrack.company-documents.storage-dir:./private-company-documents}/resumes}") String directory) {
+    @Autowired
+    public PrivateResumeStorage(
+            @Value("${hiretrack.resume.storage-dir:${hiretrack.company-documents.storage-dir:./private-company-documents}/resumes}") String directory,
+            @Value("${hiretrack.storage.provider:local}") String provider,
+            ObjectProvider<R2PrivateObjectStore> r2ObjectStore) {
         root = Path.of(directory).toAbsolutePath().normalize();
+        this.r2 = selectR2(provider, r2ObjectStore);
+    }
+
+    /** Local-only constructor retained for isolated storage tests and callers. */
+    public PrivateResumeStorage(String directory) {
+        root = Path.of(directory).toAbsolutePath().normalize();
+        this.r2 = null;
     }
 
     public StoredResume store(MultipartFile upload) {
@@ -49,12 +64,18 @@ public class PrivateResumeStorage {
                 throw new InvalidOperationException("The resume must be a valid PDF file.");
             }
             String key = UUID.randomUUID().toString();
-            Files.createDirectories(root);
-            Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            if (r2 != null) {
+                r2.put(R2_PREFIX, key, content, "application/pdf");
+            } else {
+                Files.createDirectories(root);
+                Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            }
             return new StoredResume(key, filename, "application/pdf", content.length, checksum(content));
         } catch (InvalidOperationException exception) {
             throw exception;
         } catch (IOException exception) {
+            throw new ResumeStorageException();
+        } catch (RuntimeException exception) {
             throw new ResumeStorageException();
         } finally {
             Arrays.fill(content, (byte) 0);
@@ -62,13 +83,26 @@ public class PrivateResumeStorage {
     }
 
     public byte[] read(String key) {
-        try { return Files.readAllBytes(resolve(key)); }
-        catch (IOException | IllegalArgumentException exception) { throw new ResumeStorageException(); }
+        try {
+            UUID.fromString(key);
+            return r2 != null ? r2.read(R2_PREFIX, key) : Files.readAllBytes(resolve(key));
+        } catch (RuntimeException | IOException exception) { throw new ResumeStorageException(); }
     }
 
     public void delete(String key) {
-        try { Files.deleteIfExists(resolve(key)); }
-        catch (IOException | IllegalArgumentException exception) { throw new ResumeStorageException(); }
+        try {
+            UUID.fromString(key);
+            if (r2 != null) r2.delete(R2_PREFIX, key);
+            else Files.deleteIfExists(resolve(key));
+        } catch (RuntimeException | IOException exception) { throw new ResumeStorageException(); }
+    }
+
+    private static R2PrivateObjectStore selectR2(String provider, ObjectProvider<R2PrivateObjectStore> store) {
+        if ("local".equalsIgnoreCase(provider)) return null;
+        if (!"r2".equalsIgnoreCase(provider)) throw new IllegalStateException("FILE_STORAGE_PROVIDER must be local or r2.");
+        R2PrivateObjectStore configured = store.getIfAvailable();
+        if (configured == null) throw new IllegalStateException("R2 storage is enabled but not configured.");
+        return configured;
     }
 
     private Path resolve(String key) {
