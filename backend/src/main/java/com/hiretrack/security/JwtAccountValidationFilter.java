@@ -2,6 +2,8 @@ package com.hiretrack.security;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import tools.jackson.databind.json.JsonMapper;
 import com.hiretrack.entity.AccountStatus;
 import com.hiretrack.entity.User;
@@ -41,14 +43,28 @@ public class JwtAccountValidationFilter extends OncePerRequestFilter {
             Long userId = rawUserId == null ? null : rawUserId.longValue();
             UserRole tokenRole = UserRole.valueOf(token.getToken().getClaimAsString("role").toUpperCase(Locale.ROOT));
             User user = userId == null ? null : users.findById(userId).orElse(null);
+            Number tokenVersion = token.getToken().getClaim("auth_version");
+            long claimedVersion = tokenVersion == null ? 0L : tokenVersion.longValue();
+            boolean changeOnly = Boolean.TRUE.equals(token.getToken().getClaim("password_change_only"));
             boolean currentAccountMatches = user != null
                     && user.getAccountStatus() == AccountStatus.ACTIVE
                     && user.getEmail().equalsIgnoreCase(token.getToken().getClaimAsString("email"))
-                    && user.getRole() == tokenRole;
+                    && user.getRole() == tokenRole
+                    && user.getAuthVersion() == claimedVersion
+                    && (user.mustChangePassword()
+                        ? changeOnly && user.getTemporaryPasswordExpiresAt() != null
+                            && LocalDateTime.now(ZoneOffset.UTC).isBefore(user.getTemporaryPasswordExpiresAt())
+                        : !changeOnly);
             if (!currentAccountMatches) {
                 SecurityContextHolder.clearContext();
                 SecurityApiResponses.write(objectMapper, request, response, HttpServletResponse.SC_UNAUTHORIZED,
                         "Unauthorized", "The access token is invalid or the account is unavailable.");
+                return;
+            }
+            if (user.mustChangePassword() && !isPasswordChangeRequest(request)) {
+                SecurityContextHolder.clearContext();
+                SecurityApiResponses.write(objectMapper, request, response, HttpServletResponse.SC_FORBIDDEN,
+                        "Password change required", "Change your temporary password before using HireTrack.");
                 return;
             }
         } catch (DataAccessException exception) {
@@ -63,5 +79,10 @@ public class JwtAccountValidationFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(request, response);
+    }
+
+    private boolean isPasswordChangeRequest(HttpServletRequest request) {
+        return "POST".equalsIgnoreCase(request.getMethod())
+                && (request.getContextPath() + "/api/auth/password/change").equals(request.getRequestURI());
     }
 }

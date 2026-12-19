@@ -29,7 +29,10 @@ import org.hibernate.annotations.UpdateTimestamp;
 @Table(
         name = "users",
         uniqueConstraints = @UniqueConstraint(name = "uq_users_email", columnNames = "email"),
-        indexes = @Index(name = "idx_users_role_status", columnList = "role, account_status"))
+        indexes = {
+                @Index(name = "idx_users_role_status", columnList = "role, account_status"),
+                @Index(name = "idx_users_temporary_password_request", columnList = "temporary_password_request_id")
+        })
 public class User {
 
     @Id
@@ -75,6 +78,24 @@ public class User {
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    @Column(name = "must_change_password", nullable = false)
+    private boolean mustChangePassword;
+
+    @Column(name = "temporary_password_expires_at")
+    private LocalDateTime temporaryPasswordExpiresAt;
+
+    @Column(name = "temporary_password_request_id")
+    private Long temporaryPasswordRequestId;
+
+    @Column(name = "auth_version", nullable = false)
+    private Long authVersion = 0L;
+
+    @jakarta.persistence.ManyToOne(fetch = jakarta.persistence.FetchType.LAZY)
+    @jakarta.persistence.JoinColumn(name = "temporary_password_request_id", insertable = false, updatable = false,
+            foreignKey = @jakarta.persistence.ForeignKey(name = "fk_users_temporary_password_request"))
+    @JsonIgnore
+    private AdminPasswordResetRequest temporaryPasswordRequest;
 
     @JsonIgnore
     @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
@@ -137,6 +158,11 @@ public class User {
         return updatedAt;
     }
 
+    public boolean mustChangePassword() { return mustChangePassword; }
+    public LocalDateTime getTemporaryPasswordExpiresAt() { return temporaryPasswordExpiresAt; }
+    public Long getTemporaryPasswordRequestId() { return temporaryPasswordRequestId; }
+    public Long getAuthVersion() { return authVersion == null ? 0L : authVersion; }
+
     @JsonIgnore
     public StudentProfile getStudentProfile() {
         return studentProfile;
@@ -167,6 +193,29 @@ public class User {
             throw new IllegalArgumentException("A valid encoded password hash is required.");
         }
         this.passwordHash = passwordHash;
+    }
+
+    public void issueTemporaryPassword(String passwordHash, LocalDateTime expiresAt, Long requestId) {
+        if (passwordHash == null || passwordHash.isBlank() || passwordHash.length() > 255
+                || expiresAt == null || requestId == null) {
+            throw new IllegalArgumentException("A valid temporary password state is required.");
+        }
+        this.passwordHash = passwordHash;
+        this.mustChangePassword = true;
+        this.temporaryPasswordExpiresAt = expiresAt;
+        this.temporaryPasswordRequestId = requestId;
+        this.authVersion = getAuthVersion() + 1;
+    }
+
+    public void completeTemporaryPasswordChange(String passwordHash) {
+        if (!mustChangePassword || temporaryPasswordRequestId == null) {
+            throw new IllegalStateException("No temporary password change is pending.");
+        }
+        replacePasswordHash(passwordHash);
+        mustChangePassword = false;
+        temporaryPasswordExpiresAt = null;
+        temporaryPasswordRequestId = null;
+        authVersion = getAuthVersion() + 1;
     }
 
     /** Applies the specific, controlled STUDENT-to-RECRUITER onboarding transition. */

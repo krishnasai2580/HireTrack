@@ -6,10 +6,12 @@ import LoginPage from './pages/LoginPage.jsx'
 import RoleLoginPage from './pages/RoleLoginPage.jsx'
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx'
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx'
+import ChangeTemporaryPasswordPage from './pages/ChangeTemporaryPasswordPage.jsx'
 import RegisterPage from './pages/RegisterPage.jsx'
 import StudentProfilePage from './pages/StudentProfilePage.jsx'
 import StudentVerificationPage from './pages/StudentVerificationPage.jsx'
 import AdminStudentVerificationPage from './pages/AdminStudentVerificationPage.jsx'
+import AdminPasswordResetRequestsPage from './pages/AdminPasswordResetRequestsPage.jsx'
 import AdminManagementPage from './pages/AdminManagementPages.jsx'
 import {
   AdminDashboard,
@@ -21,7 +23,15 @@ import { isPasswordResetEntry } from './utils/passwordResetRouting.js'
 function HomeRedirect() {
   const { user, isAuthenticated, isLoading } = useAuth()
   if (isLoading) return <main className="auth-loading" role="status">Restoring your HireTrack session…</main>
-  return <Navigate to={isAuthenticated ? dashboardPathForRole(user.role) : '/login'} replace />
+  return <Navigate to={isAuthenticated ? (user.mustChangePassword ? '/change-password' : dashboardPathForRole(user.role)) : '/login'} replace />
+}
+
+function PasswordChangeRoute() {
+  const { user, isAuthenticated, isLoading } = useAuth()
+  if (isLoading) return <main className="auth-loading" role="status">Restoring your HireTrack session…</main>
+  if (!isAuthenticated) return <Navigate to="/login" replace />
+  if (!user.mustChangePassword) return <Navigate to={dashboardPathForRole(user.role)} replace />
+  return <ChangeTemporaryPasswordPage />
 }
 
 function RootRoute() {
@@ -45,6 +55,7 @@ export default function App() {
       <Route path="/login/admin" element={<RoleLoginPage role="admin" />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/change-password" element={<PasswordChangeRoute />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/student" element={<DashboardRoute role="STUDENT"><StudentDashboard /></DashboardRoute>} />
       <Route path="/student/profile" element={<DashboardRoute role="STUDENT"><StudentProfilePage /></DashboardRoute>} />
@@ -57,6 +68,7 @@ export default function App() {
       <Route path="/admin/jobs" element={<DashboardRoute role="ADMIN"><AdminManagementPage key="jobs" resource="jobs" /></DashboardRoute>} />
       <Route path="/admin/applications" element={<DashboardRoute role="ADMIN"><AdminManagementPage key="applications" resource="applications" /></DashboardRoute>} />
       <Route path="/admin/student-verifications" element={<DashboardRoute role="ADMIN"><AdminStudentVerificationPage /></DashboardRoute>} />
+      <Route path="/admin/password-reset-requests" element={<DashboardRoute role="ADMIN"><AdminPasswordResetRequestsPage /></DashboardRoute>} />
       <Route path="*" element={<HomeRedirect />} />
     </Routes>
   )

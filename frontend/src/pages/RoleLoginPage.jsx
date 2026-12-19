@@ -23,7 +23,7 @@ export default function RoleLoginPage({ role }) {
 
   if (!selectedRole) return <Navigate to="/login" replace />
   if (isLoading) return <main className="auth-loading" role="status">Restoring your HireTrack session…</main>
-  if (user) return <Navigate to={dashboardPathForRole(user.role)} replace />
+  if (user) return <Navigate to={user.mustChangePassword ? '/change-password' : dashboardPathForRole(user.role)} replace />
 
   async function handleSubmit(event) {
     event.preventDefault()
@@ -45,7 +45,7 @@ export default function RoleLoginPage({ role }) {
     try {
       const signedInUser = await login({ email: normalizedEmail, password }, selectedRole.key)
       setPassword('')
-      navigate(dashboardPathForRole(signedInUser.role), { replace: true })
+      navigate(signedInUser.mustChangePassword ? '/change-password' : dashboardPathForRole(signedInUser.role), { replace: true })
     } catch (requestError) {
       setPassword('')
       setError(requestError.message || 'Sign-in failed. Please try again.')
@@ -63,7 +63,7 @@ export default function RoleLoginPage({ role }) {
         <h1>{selectedRole.title}</h1>
         <p className="auth-intro">{selectedRole.intro}</p>
         <form className="auth-form" onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
-          {registrationNotice && role === 'student' ? <p className="form-success" role="status">{registrationNotice}</p> : null}
+          {registrationNotice ? <p className="form-success" role="status">{registrationNotice}</p> : null}
           {error ? <p className="form-error" role="alert">{error}</p> : null}
           <label htmlFor="login-email">Email address</label>
           <input id="login-email" name="email" type="email" placeholder="you@example.com" autoComplete="username"

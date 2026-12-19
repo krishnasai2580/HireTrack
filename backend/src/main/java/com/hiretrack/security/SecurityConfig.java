@@ -43,7 +43,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login",
-                                "/api/auth/password-reset/request", "/api/auth/password-reset/complete").permitAll()
+                                "/api/auth/password-reset/request").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/api/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/companies/verified", "/api/companies/*", "/api/jobs", "/api/jobs/*").permitAll()
                         .anyRequest().authenticated())

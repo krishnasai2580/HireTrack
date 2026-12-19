@@ -34,7 +34,7 @@ function saveSession(response) {
   const session = {
     accessToken: response.accessToken,
     expiresAt: Date.now() + response.expiresInSeconds * 1000,
-    user: response.user,
+    user: { ...response.user, mustChangePassword: response.mustChangePassword === true },
   }
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(session))
   return session
@@ -79,7 +79,7 @@ export function AuthProvider({ children }) {
     const saved = saveSession(response)
     tokenRef.current = saved.accessToken
     setSession(saved)
-    return saved.user
+      return saved.user
   }, [])
 
   const logout = useCallback(() => {

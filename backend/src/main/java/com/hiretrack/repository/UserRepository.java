@@ -4,6 +4,7 @@ import java.util.Optional;
 
 import com.hiretrack.entity.User;
 import com.hiretrack.entity.UserRole;
+import com.hiretrack.entity.AccountStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -19,6 +20,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     boolean existsByEmailIgnoreCase(String email);
     long countByRole(UserRole role);
     Page<User> findAllByRole(UserRole role, Pageable pageable);
+    java.util.List<User> findAllByRoleAndAccountStatus(UserRole role, AccountStatus accountStatus);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select user from HireTrackUser user where user.id = :userId")

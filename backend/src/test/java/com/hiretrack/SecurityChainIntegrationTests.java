@@ -12,9 +12,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import com.hiretrack.controller.HealthController;
 import com.hiretrack.controller.AdminController;
+import com.hiretrack.controller.AdminPasswordResetController;
+import com.hiretrack.service.AdminPasswordResetService;
 import com.hiretrack.controller.RecruiterController;
 import com.hiretrack.controller.ApplicationController;
 import com.hiretrack.controller.InterviewController;
@@ -134,15 +137,18 @@ class SecurityChainIntegrationTests {
     }
 
     @Test
-    void passwordResetRoutesArePublicForAllAccountRoles() throws Exception {
+    void genericRequestIsPublicButLegacyCompletionAndTemporaryPasswordChangeRequireAuthentication() throws Exception {
         // This isolated security context intentionally does not register PasswordResetController;
         // reaching MVC's fallback error proves authentication did not stop the anonymous request first.
         mvc.perform(post("/api/auth/password-reset/request").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"account@example.test\"}"))
                 .andExpect(result -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
         mvc.perform(post("/api/auth/password-reset/complete").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"token\":\"T\",\"newPassword\":\"long-enough-password\"}"))
-                .andExpect(result -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/password/change").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newPassword\":\"A-new-long-password-123\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -184,6 +190,55 @@ class SecurityChainIntegrationTests {
         accounts.set(UserRole.ADMIN, AccountStatus.ACTIVE);
         mvc.perform(get("/api/admin/student-verifications").header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void passwordResetRequestManagementRequiresAdminRole() throws Exception {
+        mvc.perform(get("/api/admin/password-reset-requests/pending"))
+                .andExpect(status().isUnauthorized());
+        String studentToken = token("STUDENT", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.STUDENT, AccountStatus.ACTIVE);
+        mvc.perform(get("/api/admin/password-reset-requests/pending").header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+        String recruiterToken = token("RECRUITER", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.RECRUITER, AccountStatus.ACTIVE);
+        mvc.perform(get("/api/admin/password-reset-requests/history").header("Authorization", "Bearer " + recruiterToken))
+                .andExpect(status().isForbidden());
+        String adminToken = token("ADMIN", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.ADMIN, AccountStatus.ACTIVE);
+        mvc.perform(get("/api/admin/password-reset-requests/pending").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void temporaryPasswordAdministrationIsAdminOnly() throws Exception {
+        String path = "/api/admin/password-reset-requests/temporary-password/generate";
+        mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        String studentToken = token("STUDENT", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.STUDENT, AccountStatus.ACTIVE);
+        mvc.perform(post(path).header("Authorization", "Bearer " + studentToken)).andExpect(status().isForbidden());
+        String recruiterToken = token("RECRUITER", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.RECRUITER, AccountStatus.ACTIVE);
+        mvc.perform(post(path).header("Authorization", "Bearer " + recruiterToken)).andExpect(status().isForbidden());
+        String adminToken = token("ADMIN", 42L, Instant.now().plusSeconds(600), encoder);
+        accounts.set(UserRole.ADMIN, AccountStatus.ACTIVE);
+        mvc.perform(post(path).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.temporaryPassword").value("A".repeat(43)));
+    }
+
+    @Test
+    void temporaryPasswordTokenCanOnlyReachPasswordChangeAndIsInvalidatedAfterward() throws Exception {
+        accounts.forceTemporaryPassword();
+        String temporaryToken = token("STUDENT", 42L, Instant.now().plusSeconds(600), encoder, 1L, true);
+        mvc.perform(get("/security-probe/student").header("Authorization", "Bearer " + temporaryToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/password/change").header("Authorization", "Bearer " + temporaryToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"newPassword\":\"A-new-long-password-123\"}"))
+                .andExpect(result -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isNotEqualTo(401));
+        accounts.finishTemporaryPasswordChange();
+        mvc.perform(post("/api/auth/password/change").header("Authorization", "Bearer " + temporaryToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"newPassword\":\"A-new-long-password-123\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -507,11 +562,17 @@ class SecurityChainIntegrationTests {
     }
 
     private static String token(String role, long userId, Instant expiresAt, JwtEncoder jwtEncoder) {
+        return token(role, userId, expiresAt, jwtEncoder, 0L, false);
+    }
+
+    private static String token(String role, long userId, Instant expiresAt, JwtEncoder jwtEncoder,
+            long authVersion, boolean changeOnly) {
         Instant now = Instant.now();
         Instant issuedAt = expiresAt.isBefore(now) ? expiresAt.minusSeconds(60) : now;
         JwtClaimsSet claims = JwtClaimsSet.builder().issuer("hiretrack").subject("student@example.com")
                 .issuedAt(issuedAt).expiresAt(expiresAt).claim("uid", userId)
-                .claim("email", "student@example.com").claim("role", role).build();
+                .claim("email", "student@example.com").claim("role", role)
+                .claim("auth_version", authVersion).claim("password_change_only", changeOnly).build();
         return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();
     }
@@ -532,6 +593,10 @@ class SecurityChainIntegrationTests {
                 setId(user, 42L);
             }
         }
+        void forceTemporaryPassword() {
+            user.issueTemporaryPassword("encoded-temporary-password", LocalDateTime.now().plusMinutes(15), 501L);
+        }
+        void finishTemporaryPasswordChange() { user.completeTemporaryPasswordChange("encoded-new-password"); }
         private static void setId(User user, Long id) {
             try {
                 Field field = User.class.getDeclaredField("id");
@@ -548,7 +613,7 @@ class SecurityChainIntegrationTests {
     @EnableWebSecurity
     @EnableSpringDataWebSupport
     @Import({SecurityConfig.class, JwtSecurityConfiguration.class, HealthController.class, ProbeController.class,
-            AdminController.class, RecruiterController.class, ApplicationController.class, InterviewController.class,
+            AdminController.class, AdminPasswordResetController.class, RecruiterController.class, ApplicationController.class, InterviewController.class,
             CompanyVerificationDocumentController.class, RecruiterCompanyVerificationController.class,
             CompanyVerificationService.class, PrivateCompanyDocumentStorage.class,
             StudentVerificationController.class, StudentEducationalVerificationController.class,
@@ -558,6 +623,34 @@ class SecurityChainIntegrationTests {
             CompanyService.class, RecruiterProfileService.class, RecruiterWorkspaceService.class,
             ApplicationService.class, InterviewService.class, NotificationService.class, AdminManagementService.class, GlobalExceptionHandler.class})
     static class TestSecurityConfiguration {
+        @Bean AdminPasswordResetService adminPasswordResetService(
+                com.hiretrack.repository.PasswordResetRequestRepository requests, UserRepository users,
+                com.hiretrack.service.PasswordResetService passwordResets) {
+            return new AdminPasswordResetService(requests, users, passwordResets);
+        }
+        @Bean com.hiretrack.service.PasswordResetService passwordResetService() {
+            return new com.hiretrack.service.PasswordResetService(null, null, null, null, null, null,
+                    "", "", "", new java.security.SecureRandom(), java.time.Clock.systemUTC()) {
+                @Override public String generateTemporaryPassword() { return "A".repeat(43); }
+            };
+        }
+        @Bean com.hiretrack.repository.PasswordResetRequestRepository passwordResetRequestRepository() {
+            return (com.hiretrack.repository.PasswordResetRequestRepository) Proxy.newProxyInstance(
+                    com.hiretrack.repository.PasswordResetRequestRepository.class.getClassLoader(),
+                    new Class<?>[]{com.hiretrack.repository.PasswordResetRequestRepository.class},
+                    (proxy, method, args) -> {
+                        if (method.getDeclaringClass() == Object.class) return switch (method.getName()) {
+                            case "hashCode" -> System.identityHashCode(proxy);
+                            case "equals" -> proxy == args[0];
+                            default -> "TestPasswordResetRequestRepository";
+                        };
+                        if (method.getName().equals("findAllByStatus"))
+                            return new PageImpl<>(java.util.List.of(), (Pageable) args[1], 0);
+                        if (method.getName().equals("findAll"))
+                            return new PageImpl<>(java.util.List.of(), (Pageable) args[0], 0);
+                        return null;
+                    });
+        }
         @Bean JsonMapper jsonMapper() { return JsonMapper.builder().build(); }
         @Bean TestAccountStore testAccountStore() { return new TestAccountStore(); }
         @Bean TestCompanyStore testCompanyStore() { return new TestCompanyStore(); }
@@ -597,7 +690,7 @@ class SecurityChainIntegrationTests {
                                 default -> null;
                             };
                         }
-                        if (method.getName().equals("findById")) {
+                        if (method.getName().equals("findById") || method.getName().equals("lockById")) {
                             return Long.valueOf(8L).equals(args[0]) ? Optional.of(store.company) : Optional.empty();
                         }
                         if (method.getName().equals("count") || method.getName().startsWith("countBy")) return 0L;

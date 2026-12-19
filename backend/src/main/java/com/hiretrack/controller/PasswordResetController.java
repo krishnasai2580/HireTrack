@@ -1,12 +1,10 @@
 package com.hiretrack.controller;
 
-import com.hiretrack.dto.request.PasswordResetCompletionRequest;
 import com.hiretrack.dto.request.PasswordResetRequest;
 import com.hiretrack.dto.response.PasswordResetRequestResponse;
 import com.hiretrack.service.PasswordResetService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,10 +22,4 @@ public class PasswordResetController {
         return resets.requestReset(request, servletRequest.getRemoteAddr());
     }
 
-    @PostMapping("/complete")
-    public ResponseEntity<Void> complete(@Valid @RequestBody PasswordResetCompletionRequest request,
-            HttpServletRequest servletRequest) {
-        resets.completeReset(request, servletRequest.getRemoteAddr());
-        return ResponseEntity.noContent().build();
-    }
 }

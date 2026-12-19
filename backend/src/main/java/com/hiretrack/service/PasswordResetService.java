@@ -1,18 +1,18 @@
 package com.hiretrack.service;
 
-import com.hiretrack.dto.request.PasswordResetCompletionRequest;
+import com.hiretrack.dto.request.NotificationRequest;
 import com.hiretrack.dto.request.PasswordResetRequest;
 import com.hiretrack.dto.response.PasswordResetRequestResponse;
 import com.hiretrack.entity.AccountStatus;
-import com.hiretrack.entity.PasswordResetToken;
+import com.hiretrack.entity.AdminPasswordResetRequest;
+import com.hiretrack.entity.PasswordResetRequestStatus;
 import com.hiretrack.entity.User;
+import com.hiretrack.entity.UserRole;
 import com.hiretrack.exception.ConflictException;
 import com.hiretrack.exception.InvalidOperationException;
-import com.hiretrack.repository.PasswordResetTokenRepository;
+import com.hiretrack.repository.PasswordResetRequestRepository;
 import com.hiretrack.repository.UserRepository;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -22,29 +22,26 @@ import java.util.Base64;
 import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 @Service
 public class PasswordResetService {
     private static final Logger LOGGER = LoggerFactory.getLogger(PasswordResetService.class);
-    public static final Duration TOKEN_LIFETIME = Duration.ofMinutes(15);
-    public static final int MAX_TOKEN_ATTEMPTS = 5;
+    public static final Duration TEMPORARY_PASSWORD_LIFETIME = Duration.ofMinutes(15);
     public static final int MAX_EMAIL_REQUESTS_PER_HOUR = 3;
     public static final int MAX_IP_REQUESTS_PER_HOUR = 10;
-    public static final int MAX_IP_TOKEN_ATTEMPTS_PER_HOUR = 20;
-    public static final String GENERIC_MESSAGE = "If an account matches that email, password reset instructions will be sent.";
-    private static final String PASSWORD_RESET_LINK_INVALID = "This reset link is invalid or has already been used.";
+    public static final String GENERIC_MESSAGE = "If an account matches that email, the request will be reviewed. If approved, a temporary password will be sent to the registered email.";
     private final UserRepository users;
-    private final PasswordResetTokenRepository tokens;
+    private final PasswordResetRequestRepository requests;
+    private final NotificationService notifications;
     private final PasswordEncoder passwordEncoder;
     private final JavaMailSender mailSender;
     private final PasswordResetRateLimiter rateLimiter;
@@ -53,27 +50,36 @@ public class PasswordResetService {
     private final String hmacSecret;
     private final String mailUsername;
     private final String mailPassword;
-    private final String frontendBaseUrl;
 
     @Autowired
-    public PasswordResetService(UserRepository users, PasswordResetTokenRepository tokens, PasswordEncoder passwordEncoder,
-            JavaMailSender mailSender, PasswordResetRateLimiter rateLimiter,
+    public PasswordResetService(UserRepository users, PasswordResetRequestRepository requests,
+            NotificationService notifications, PasswordEncoder passwordEncoder, JavaMailSender mailSender,
+            PasswordResetRateLimiter rateLimiter,
             @Value("${app.password-reset.hmac-secret:}") String hmacSecret,
             @Value("${spring.mail.username:}") String mailUsername,
-            @Value("${spring.mail.password:}") String mailPassword,
-            @Value("${hiretrack.frontend-base-url:http://localhost:5173}") String frontendBaseUrl) {
-        this(users, tokens, passwordEncoder, mailSender, rateLimiter, hmacSecret, mailUsername, mailPassword,
-                frontendBaseUrl, new SecureRandom(), Clock.systemUTC());
+            @Value("${spring.mail.password:}") String mailPassword) {
+        this(users, requests, notifications, passwordEncoder, mailSender, rateLimiter,
+                hmacSecret, mailUsername, mailPassword, new SecureRandom(), Clock.systemUTC());
     }
 
-    public PasswordResetService(UserRepository users, PasswordResetTokenRepository tokens, PasswordEncoder passwordEncoder,
-            JavaMailSender mailSender, PasswordResetRateLimiter rateLimiter, String hmacSecret,
-            String mailUsername, String mailPassword, String frontendBaseUrl, SecureRandom random, Clock clock) {
-        this.users = users; this.tokens = tokens; this.passwordEncoder = passwordEncoder; this.mailSender = mailSender;
-        this.rateLimiter = rateLimiter; this.hmacSecret = hmacSecret; this.mailUsername = mailUsername;
-        this.mailPassword = mailPassword; this.frontendBaseUrl = frontendBaseUrl; this.random = random; this.clock = clock;
+    public PasswordResetService(UserRepository users, PasswordResetRequestRepository requests,
+            NotificationService notifications, PasswordEncoder passwordEncoder, JavaMailSender mailSender,
+            PasswordResetRateLimiter rateLimiter, String hmacSecret, String mailUsername, String mailPassword,
+            SecureRandom random, Clock clock) {
+        this.users = users;
+        this.requests = requests;
+        this.notifications = notifications;
+        this.passwordEncoder = passwordEncoder;
+        this.mailSender = mailSender;
+        this.rateLimiter = rateLimiter;
+        this.hmacSecret = hmacSecret;
+        this.mailUsername = mailUsername;
+        this.mailPassword = mailPassword;
+        this.random = random;
+        this.clock = clock;
     }
 
+    /** Public, enumeration-resistant endpoint. It creates a request only; credentials require Admin review. */
     @Transactional
     public PasswordResetRequestResponse requestReset(PasswordResetRequest request, String remoteAddress) {
         String email = request.email().trim().toLowerCase(java.util.Locale.ROOT);
@@ -89,73 +95,108 @@ public class PasswordResetService {
                 || !rateLimiter.allow("request-ip:" + sourceKey, MAX_IP_REQUESTS_PER_HOUR, Duration.ofHours(1))) {
             return genericResponse();
         }
-
-        User user = users.findByEmailIgnoreCase(email).filter(account -> account.getAccountStatus() == AccountStatus.ACTIVE)
-                .orElse(null);
-        if (user == null) return genericResponse();
-        if (!mailConfigured()) {
-            LOGGER.warn("Password-reset email was not sent because SMTP credentials are not configured.");
+        User account = users.findByEmailIgnoreCase(email)
+                .filter(user -> user.getAccountStatus() == AccountStatus.ACTIVE).orElse(null);
+        if (account == null) return genericResponse();
+        User lockedAccount = users.lockById(account.getId()).orElse(null);
+        if (lockedAccount == null || lockedAccount.getAccountStatus() != AccountStatus.ACTIVE
+                || requests.existsByUser_IdAndStatus(lockedAccount.getId(), PasswordResetRequestStatus.PENDING)) {
             return genericResponse();
         }
-
-        byte[] entropy = new byte[32];
-        random.nextBytes(entropy);
-        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
-        Arrays.fill(entropy, (byte) 0);
-        LocalDateTime now = LocalDateTime.now(clock);
-        PasswordResetToken token = tokens.saveAndFlush(
-                new PasswordResetToken(user, hmac("token\n" + rawToken), now.plus(TOKEN_LIFETIME)));
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(mailUsername);
-        message.setTo(user.getEmail());
-        message.setSubject("Reset your HireTrack password");
-        message.setText("A password reset was requested for your HireTrack account. Use this link within 15 minutes:\n\n"
-                + resetLink(rawToken) + "\n\nIf you did not request this, you can ignore this email.");
-        try {
-            mailSender.send(message);
-        } catch (MailException | IllegalStateException deliveryFailure) {
-            LOGGER.warn("Password-reset email delivery failed ({}).", deliveryFailure.getClass().getSimpleName());
-            // Retain an audit row, but make the failed-delivery challenge unusable in this transaction.
-            token.consume(now);
-            tokens.save(token);
-            return genericResponse();
+        requests.saveAndFlush(new AdminPasswordResetRequest(lockedAccount));
+        for (User admin : users.findAllByRoleAndAccountStatus(UserRole.ADMIN, AccountStatus.ACTIVE)) {
+            notifications.create(new NotificationRequest(admin.getId(), "Password reset request",
+                    "A password reset request is waiting for Admin review."));
         }
         return genericResponse();
     }
 
-    @Transactional
-    public void completeReset(PasswordResetCompletionRequest request, String remoteAddress) {
-        String sourceKey;
-        String tokenHash;
+    public String generateTemporaryPassword() {
+        byte[] entropy = new byte[32];
+        random.nextBytes(entropy);
         try {
-            sourceKey = hmac("ip\n" + normalizeAddress(remoteAddress));
-            tokenHash = hmac("token\n" + request.token());
-        } catch (IllegalStateException notConfigured) {
-            throw new InvalidOperationException("Password reset is temporarily unavailable.");
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
+        } finally {
+            Arrays.fill(entropy, (byte) 0);
         }
-        if (!rateLimiter.allow("token-ip:" + sourceKey, MAX_IP_TOKEN_ATTEMPTS_PER_HOUR, Duration.ofHours(1))) {
-            throw new InvalidOperationException(PASSWORD_RESET_LINK_INVALID);
-        }
-        if (!rateLimiter.allow("token:" + tokenHash, MAX_TOKEN_ATTEMPTS, TOKEN_LIFETIME)) {
-            throw new InvalidOperationException(PASSWORD_RESET_LINK_INVALID);
-        }
-        PasswordResetToken tokenPreview = tokens.findByTokenHash(tokenHash).orElseThrow(
-                () -> new InvalidOperationException(PASSWORD_RESET_LINK_INVALID));
-        Long accountId = tokenPreview.getUser().getId();
-        users.lockById(accountId).orElseThrow(() -> new InvalidOperationException(PASSWORD_RESET_LINK_INVALID));
-        PasswordResetToken token = tokens.lockByTokenHash(tokenHash).orElseThrow(
-                () -> new InvalidOperationException(PASSWORD_RESET_LINK_INVALID));
-        LocalDateTime now = LocalDateTime.now(clock);
-        if (token.getConsumedAt() != null) throw new InvalidOperationException(PASSWORD_RESET_LINK_INVALID);
-        if (!now.isBefore(token.getExpiresAt())) throw new ConflictException("This reset link has expired. Request a new one.");
-        if (token.getAttemptCount() >= MAX_TOKEN_ATTEMPTS) throw new InvalidOperationException(PASSWORD_RESET_LINK_INVALID);
+    }
 
-        User user = token.getUser();
-        user.replacePasswordHash(passwordEncoder.encode(request.newPassword()));
-        token.recordAttempt();
-        token.consume(now);
-        tokens.consumeAllForUser(user.getId(), now);
+    /** Admin-only caller holds the request lock. SMTP failure occurs before any credential state is changed. */
+    @Transactional
+    public void issueTemporaryPassword(AdminPasswordResetRequest request, User admin, String rawPassword) {
+        if (request == null || admin == null || admin.getRole() != UserRole.ADMIN
+                || request.getStatus() != PasswordResetRequestStatus.PENDING) {
+            throw new ConflictException("Only pending requests can receive a temporary password.");
+        }
+        if (rawPassword == null || rawPassword.isBlank() || rawPassword.length() < 12 || rawPassword.length() > 128) {
+            throw new InvalidOperationException("Temporary passwords must be 12 to 128 characters.");
+        }
+        if (!mailConfigured()) {
+            LOGGER.warn("Temporary password email was not sent because SMTP credentials are not configured.");
+            throw new InvalidOperationException("Email delivery is unavailable. The request remains pending.");
+        }
+        User user = users.lockById(request.getUser().getId())
+                .orElseThrow(() -> new InvalidOperationException("The account is no longer available."));
+        if (user.getAccountStatus() != AccountStatus.ACTIVE || !user.getId().equals(request.getUser().getId())) {
+            throw new InvalidOperationException("Temporary passwords can only be sent to an active registered account.");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime expiry = now.plus(TEMPORARY_PASSWORD_LIFETIME);
+        String encoded = passwordEncoder.encode(rawPassword);
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(mailUsername);
+        message.setTo(user.getEmail());
+        message.setSubject("Your HireTrack temporary password");
+        message.setText("An administrator approved your HireTrack password reset request. Your temporary password is:\n\n"
+                + rawPassword + "\n\nIt expires in 15 minutes. Sign in using your usual role-specific login page, then immediately choose a new password.\n"
+                + "If you did not request this, contact HireTrack support.");
+        try {
+            mailSender.send(message);
+        } catch (RuntimeException deliveryFailure) {
+            LOGGER.warn("Temporary password email delivery failed ({}).", deliveryFailure.getClass().getSimpleName());
+            throw new InvalidOperationException("Email delivery failed. The request remains pending.");
+        }
+        Long previousRequestId = user.getTemporaryPasswordRequestId();
+        if (user.mustChangePassword() && previousRequestId != null && !previousRequestId.equals(request.getId())) {
+            requests.lockById(previousRequestId).ifPresent(previous -> {
+                previous.invalidateTemporaryCredential(now);
+                requests.save(previous);
+            });
+        }
+        user.issueTemporaryPassword(encoded, expiry, request.getId());
+        request.approveWithTemporaryCredential(admin, expiry, now);
         users.save(user);
+        requests.save(request);
+    }
+
+    @Transactional
+    public void changeTemporaryPassword(Long userId, String newPassword) {
+        if (newPassword == null || newPassword.isBlank() || newPassword.length() < 12 || newPassword.length() > 128) {
+            throw new InvalidOperationException("Passwords must be 12 to 128 characters.");
+        }
+        User user = users.lockById(userId).orElseThrow(() -> new InvalidOperationException("The temporary password is invalid or expired."));
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!user.mustChangePassword() || user.getTemporaryPasswordExpiresAt() == null
+                || !now.isBefore(user.getTemporaryPasswordExpiresAt()) || user.getTemporaryPasswordRequestId() == null) {
+            throw new InvalidOperationException("The temporary password is invalid or expired.");
+        }
+        if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+            throw new InvalidOperationException("Choose a new password that differs from the temporary password.");
+        }
+        AdminPasswordResetRequest resetRequest = requests.lockById(user.getTemporaryPasswordRequestId())
+                .orElseThrow(() -> new InvalidOperationException("The temporary password is invalid or expired."));
+        if (!resetRequest.getUser().getId().equals(user.getId())
+                || resetRequest.getStatus() != PasswordResetRequestStatus.APPROVED
+                || resetRequest.getTemporaryCredentialInvalidatedAt() != null
+                || resetRequest.getTemporaryCredentialConsumedAt() != null
+                || resetRequest.getTemporaryCredentialExpiresAt() == null
+                || !now.isBefore(resetRequest.getTemporaryCredentialExpiresAt())) {
+            throw new InvalidOperationException("The temporary password is invalid or expired.");
+        }
+        user.completeTemporaryPasswordChange(passwordEncoder.encode(newPassword));
+        resetRequest.complete(now);
+        users.save(user);
+        requests.save(resetRequest);
     }
 
     private PasswordResetRequestResponse genericResponse() { return new PasswordResetRequestResponse(GENERIC_MESSAGE); }
@@ -163,14 +204,6 @@ public class PasswordResetService {
     private boolean mailConfigured() {
         return mailSender != null && mailUsername != null && !mailUsername.isBlank()
                 && mailPassword != null && !mailPassword.isBlank();
-    }
-
-    private String resetLink(String rawToken) {
-        String base = frontendBaseUrl == null ? "" : frontendBaseUrl.trim().replaceAll("/+$", "");
-        if (!(base.startsWith("https://") || base.startsWith("http://localhost") || base.startsWith("http://127.0.0.1"))) {
-            base = "http://localhost:5173";
-        }
-        return base + "/?reset-password#token=" + URLEncoder.encode(rawToken, StandardCharsets.UTF_8);
     }
 
     private String hmac(String value) {

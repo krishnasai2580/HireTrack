@@ -17,6 +17,7 @@ const roleLinks = {
     { to: '/admin/jobs', label: 'Jobs', icon: 'J' },
     { to: '/admin/applications', label: 'Applications', icon: 'A' },
     { to: '/admin/student-verifications', label: 'Student verification', icon: 'V' },
+    { to: '/admin/password-reset-requests', label: 'Password reset requests', icon: 'P' },
   ],
 }
 
