@@ -1,16 +1,25 @@
-# React + Vite
+# HireTrack Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Vercel deployment
 
-Currently, two official plugins are available:
+Configure the Vercel project with **Root Directory** `frontend`, build command
+`npm run build`, and output directory `dist`. The checked-in `vercel.json`
+proxies same-origin `/api/*` requests to the backend and serves `index.html`
+for React Router routes after checking for real static files.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Before deploying, set this Vercel environment variable for Production (and
+Preview if preview deployments should use the backend):
 
-## React Compiler
+- `RENDER_BACKEND_URL` — the Render service's HTTPS origin only, for example
+  `https://<your-render-service>.onrender.com`. Do not include `/api` or a
+  trailing slash. Replace the example with the exact URL Render assigns; no
+  Render hostname is hardcoded in this repository.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Set `FRONTEND_ORIGIN` on the Render service to the exact Vercel site origin,
+such as `https://<your-project>.vercel.app` (scheme and host only, no path or
+trailing slash). The backend retains its local development origins and adds
+this configured origin to its CORS allowlist.
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+The browser continues to call relative `/api` URLs. The Vercel rewrite keeps
+those browser requests same-origin; do not configure a frontend API secret or
+put backend credentials in Vite variables.

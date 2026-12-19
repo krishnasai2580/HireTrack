@@ -5,6 +5,7 @@ import tools.jackson.databind.json.JsonMapper;
 import com.hiretrack.repository.UserRepository;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -59,9 +60,14 @@ public class SecurityConfig {
     }
 
     @Bean
-    CorsConfigurationSource corsConfigurationSource() {
+    CorsConfigurationSource corsConfigurationSource(@Value("${FRONTEND_ORIGIN:}") String frontendOrigin) {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of("http://localhost:5173", "http://127.0.0.1:5173"));
+        java.util.ArrayList<String> allowedOrigins = new java.util.ArrayList<>(
+                List.of("http://localhost:5173", "http://127.0.0.1:5173"));
+        if (frontendOrigin != null && !frontendOrigin.isBlank()) {
+            allowedOrigins.add(frontendOrigin.trim());
+        }
+        configuration.setAllowedOrigins(allowedOrigins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         configuration.setExposedHeaders(List.of("WWW-Authenticate"));

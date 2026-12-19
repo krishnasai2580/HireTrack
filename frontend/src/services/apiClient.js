@@ -26,7 +26,7 @@ export function configureApiAuth(handlers) {
   authHandlers = { ...authHandlers, ...handlers }
 }
 
-/** Shared JSON API transport. Paths are relative to the existing Vite /api proxy. */
+/** Shared JSON API transport. /api stays same-origin through Vite locally and Vercel in deployment. */
 export async function apiRequest(path, { method = 'GET', body, headers = {}, auth = true, responseType = 'json' } = {}) {
   const token = auth ? authHandlers.getToken() : null
   const requestHeaders = new Headers(headers)
