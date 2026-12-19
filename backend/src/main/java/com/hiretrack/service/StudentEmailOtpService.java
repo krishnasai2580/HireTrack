@@ -102,7 +102,7 @@ public class StudentEmailOtpService {
             throw new OtpDeliveryUnavailableException();
         }
         challenges.consumeOlderActiveChallenges(profile.getId(), now);
-        challenges.save(new StudentEmailOtpChallenge(profile, verifier(authenticatedUserId, email, otp), expiresAt));
+        challenges.save(new StudentEmailOtpChallenge(profile, verifier(authenticatedUserId, email, otp), now, expiresAt));
         return expiresAt;
     }
 

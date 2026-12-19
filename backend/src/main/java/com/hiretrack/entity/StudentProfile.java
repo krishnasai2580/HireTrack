@@ -24,6 +24,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
@@ -36,6 +37,8 @@ import jakarta.validation.constraints.Size;
         },
         indexes = @Index(name = "idx_student_profiles_department_year", columnList = "department, graduation_year"))
 public class StudentProfile {
+
+    public static final long MAX_RESUME_FILE_SIZE = 5L * 1024 * 1024;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -159,11 +162,32 @@ public class StudentProfile {
     @JsonIgnore public String getResumeChecksum() { return resumeChecksum; }
 
     public void replaceResume(String storageKey, String originalFilename, String contentType, Long fileSize, String checksum) {
+        if (!resumeMetadataConsistent(storageKey, originalFilename, contentType, fileSize, checksum)) {
+            throw new IllegalArgumentException("Resume metadata must be absent or describe a valid PDF no larger than 5 MB.");
+        }
         this.resumeStorageKey = storageKey;
         this.resumeOriginalFilename = originalFilename;
         this.resumeContentType = contentType;
         this.resumeFileSize = fileSize;
         this.resumeChecksum = checksum;
+    }
+
+    @AssertTrue(message = "Resume metadata must be absent or describe a valid PDF no larger than 5 MB.")
+    public boolean isResumeMetadataConsistent() {
+        return resumeMetadataConsistent(resumeStorageKey, resumeOriginalFilename, resumeContentType,
+                resumeFileSize, resumeChecksum);
+    }
+
+    private static boolean resumeMetadataConsistent(String storageKey, String filename, String contentType,
+            Long fileSize, String checksum) {
+        boolean allAbsent = storageKey == null && filename == null && contentType == null
+                && fileSize == null && checksum == null;
+        if (allAbsent) return true;
+        return storageKey != null && !storageKey.isBlank()
+                && filename != null && !filename.isBlank()
+                && "application/pdf".equalsIgnoreCase(contentType)
+                && fileSize != null && fileSize > 0 && fileSize <= MAX_RESUME_FILE_SIZE
+                && checksum != null && checksum.matches("[0-9A-Fa-f]{64}");
     }
 
     public String getBio() {

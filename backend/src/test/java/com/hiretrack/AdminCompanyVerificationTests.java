@@ -111,7 +111,8 @@ class AdminCompanyVerificationTests {
         private final User student = user(8L, UserRole.STUDENT);
         private final CompanyRepository companies = (CompanyRepository) Proxy.newProxyInstance(
                 CompanyRepository.class.getClassLoader(), new Class<?>[]{CompanyRepository.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("findById")) return Optional.ofNullable(records.get(args[0]));
+                    if (method.getName().equals("findById") || method.getName().equals("lockById"))
+                        return Optional.ofNullable(records.get(args[0]));
                     if (method.getName().equals("save")) return args[0];
                     if (method.getDeclaringClass() == Object.class) return objectMethod(proxy, method.getName(), args);
                     return null;

@@ -18,8 +18,9 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
-import org.hibernate.annotations.CreationTimestamp;
 
 @Entity
 @Table(name = "student_email_otp_challenges", indexes = {
@@ -59,6 +60,7 @@ public class StudentEmailOtpChallenge {
     private LocalDateTime expiresAt;
 
     @NotNull
+    @PositiveOrZero
     @Column(name = "attempt_count", nullable = false)
     private Integer attemptCount = 0;
 
@@ -68,7 +70,6 @@ public class StudentEmailOtpChallenge {
     @Column(name = "verified_at")
     private LocalDateTime verifiedAt;
 
-    @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -77,14 +78,23 @@ public class StudentEmailOtpChallenge {
     }
 
     public StudentEmailOtpChallenge(StudentProfile studentProfile, String otpVerifier, LocalDateTime expiresAt) {
+        this(studentProfile, otpVerifier, LocalDateTime.now(java.time.ZoneOffset.UTC), expiresAt);
+    }
+
+    public StudentEmailOtpChallenge(StudentProfile studentProfile, String otpVerifier,
+            LocalDateTime createdAt, LocalDateTime expiresAt) {
         if (studentProfile == null || studentProfile.getUser() == null
                 || studentProfile.getUser().getEmail() == null || studentProfile.getUser().getEmail().isBlank()) {
             throw new IllegalArgumentException("An OTP challenge must use the student's registered email.");
+        }
+        if (createdAt == null || expiresAt == null || !expiresAt.isAfter(createdAt)) {
+            throw new IllegalArgumentException("An OTP challenge must expire after it is created.");
         }
         this.studentProfile = studentProfile;
         this.registeredEmail = studentProfile.getUser().getEmail();
         this.otpVerifier = otpVerifier;
         this.expiresAt = expiresAt;
+        this.createdAt = createdAt;
         this.attemptCount = 0;
     }
 
@@ -98,8 +108,18 @@ public class StudentEmailOtpChallenge {
     public LocalDateTime getVerifiedAt() { return verifiedAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 
+    @AssertTrue(message = "OTP state must have a nonnegative attempt count, a later expiry, and consumed verification.")
+    public boolean isStateConsistent() {
+        return attemptCount != null && attemptCount >= 0
+                && createdAt != null && expiresAt != null && expiresAt.isAfter(createdAt)
+                && (verifiedAt == null || consumedAt != null);
+    }
+
     public void recordFailedAttempt(LocalDateTime attemptedAt) {
         requireActiveAt(attemptedAt);
+        if (attemptCount == null || attemptCount < 0 || attemptCount == Integer.MAX_VALUE) {
+            throw new IllegalStateException("The OTP attempt count is invalid.");
+        }
         attemptCount++;
     }
 

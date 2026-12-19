@@ -1,5 +1,7 @@
 package com.hiretrack.service;
 
+import com.hiretrack.entity.CompanyVerificationDocument;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,7 +19,7 @@ import org.springframework.web.multipart.MultipartFile;
 /** Private file-system storage; configured directory is never served as a web resource. */
 @Component
 public class PrivateCompanyDocumentStorage {
-    public static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+    public static final long MAX_FILE_SIZE = CompanyVerificationDocument.MAX_FILE_SIZE;
     private final Path root;
 
     public PrivateCompanyDocumentStorage(

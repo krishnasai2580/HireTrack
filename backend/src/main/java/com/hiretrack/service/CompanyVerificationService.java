@@ -49,7 +49,8 @@ public class CompanyVerificationService {
 
     @Transactional
     public AdminCompanyResponse review(Long companyId, Long adminUserId, CompanyVerificationRequest request) {
-        Company company = company(companyId);
+        Company company = companies.lockById(companyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Company not found: " + companyId));
         User reviewer = users.findById(adminUserId).orElseThrow(() -> new ResourceNotFoundException("Admin account not found."));
         if (reviewer.getRole() != UserRole.ADMIN) throw new AccessDeniedException("Only administrators can review companies.");
         VerificationStatus status = request.status();

@@ -1,5 +1,7 @@
 package com.hiretrack.service;
 
+import com.hiretrack.entity.StudentProfile;
+
 import com.hiretrack.exception.InvalidOperationException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 /** Private PDF resume storage. Stored files are never exposed as web resources. */
 @Component
 public class PrivateResumeStorage {
-    public static final long MAX_FILE_SIZE = 5L * 1024 * 1024;
+    public static final long MAX_FILE_SIZE = StudentProfile.MAX_RESUME_FILE_SIZE;
     private final Path root;
 
     public PrivateResumeStorage(@Value("${hiretrack.resume.storage-dir:${hiretrack.company-documents.storage-dir:./private-company-documents}/resumes}") String directory) {

@@ -25,6 +25,7 @@ import jakarta.persistence.Table;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.hibernate.annotations.CreationTimestamp;
@@ -227,5 +228,20 @@ public class StudentVerificationRequest {
         this.reviewer = reviewer;
         this.reviewedAt = reviewedAt;
         this.reviewReason = reason == null || reason.isBlank() ? null : reason.trim();
+        if (!isReviewStateConsistent()) {
+            throw new IllegalStateException("The resulting verification review state is inconsistent.");
+        }
+    }
+
+    @AssertTrue(message = "Verification status, reviewer, review time, and reason must be consistent.")
+    public boolean isReviewStateConsistent() {
+        if (status == null) return false;
+        if (status == StudentVerificationStatus.PENDING) {
+            return reviewer == null && reviewedAt == null && (reviewReason == null || reviewReason.isBlank());
+        }
+        if (reviewer == null || reviewer.getRole() != UserRole.ADMIN || reviewedAt == null) return false;
+        return (status != StudentVerificationStatus.REJECTED
+                    && status != StudentVerificationStatus.NEEDS_RESUBMISSION)
+                || (reviewReason != null && !reviewReason.isBlank());
     }
 }

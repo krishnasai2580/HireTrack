@@ -98,7 +98,9 @@ class RecruiterCompanyVerificationTests {
                         "findAllByCompany_IdOrderByUploadedAtDescIdDesc", args -> savedDocuments.stream()
                                 .filter(doc -> doc.getCompany().getId().equals(args[0])).toList()));
         private final CompanyRepository companies = proxy(CompanyRepository.class, Map.of(
-                "save", args -> args[0], "findById", args -> Long.valueOf(101L).equals(args[0])
+                "save", args -> args[0], "lockById", args -> Long.valueOf(101L).equals(args[0])
+                        ? Optional.of(own) : Long.valueOf(202L).equals(args[0]) ? Optional.of(other) : Optional.empty(),
+                "findById", args -> Long.valueOf(101L).equals(args[0])
                         ? Optional.of(own) : Long.valueOf(202L).equals(args[0]) ? Optional.of(other) : Optional.empty()));
         private final UserRepository users = proxy(UserRepository.class, Map.of("findById", args -> {
             if (Long.valueOf(21L).equals(args[0])) return Optional.of(recruiter);

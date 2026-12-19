@@ -18,6 +18,8 @@ import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.hibernate.annotations.CreationTimestamp;
 
@@ -27,6 +29,7 @@ import org.hibernate.annotations.CreationTimestamp;
         @jakarta.persistence.Index(name = "uq_company_verification_storage_key", columnList = "storage_key", unique = true)
 })
 public class CompanyVerificationDocument {
+    public static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "id", nullable = false, updatable = false)
@@ -62,11 +65,13 @@ public class CompanyVerificationDocument {
 
     @NotNull
     @Positive
+    @Max(10_485_760)
     @Column(name = "file_size", nullable = false)
     private Long fileSize;
 
     @NotBlank
     @Size(min = 64, max = 64)
+    @Pattern(regexp = "[0-9a-f]{64}")
     @Column(name = "checksum", nullable = false, length = 64)
     private String checksum;
 
@@ -85,6 +90,12 @@ public class CompanyVerificationDocument {
 
     public CompanyVerificationDocument(Company company, CompanyDocumentType documentType, String storageKey,
             String originalFilename, String contentType, long fileSize, String checksum, User uploadedBy) {
+        if (fileSize <= 0 || fileSize > MAX_FILE_SIZE) {
+            throw new IllegalArgumentException("Company verification documents must be between 1 byte and 10 MB.");
+        }
+        if (checksum == null || !checksum.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Company verification document checksum must be lowercase SHA-256 hex.");
+        }
         this.company = company;
         this.documentType = documentType;
         this.storageKey = storageKey;
