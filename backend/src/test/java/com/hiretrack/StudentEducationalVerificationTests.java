@@ -219,7 +219,7 @@ class StudentEducationalVerificationTests {
                         : Long.valueOf(99L).equals(args[0]) ? Optional.of(otherStudentUser) : Optional.empty()));
         private final PrivateCompanyDocumentStorage storage = new PrivateCompanyDocumentStorage(temp.toString());
         private final StudentEmailOtpService otpService = new StudentEmailOtpService(profiles, otpChallenges,
-                null, "", "", "", new SecureRandom(), Clock.systemUTC());
+                (com.hiretrack.service.EmailSender) null, "", new SecureRandom(), Clock.systemUTC());
         private final StudentEducationalVerificationService service = new StudentEducationalVerificationService(
                 profiles, verificationRequests, verificationDocuments, otpService, users, storage);
 

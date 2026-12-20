@@ -26,8 +26,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,38 +41,32 @@ public class PasswordResetService {
     private final PasswordResetRequestRepository requests;
     private final NotificationService notifications;
     private final PasswordEncoder passwordEncoder;
-    private final JavaMailSender mailSender;
+    private final EmailSender emailSender;
     private final PasswordResetRateLimiter rateLimiter;
     private final SecureRandom random;
     private final Clock clock;
     private final String hmacSecret;
-    private final String mailUsername;
-    private final String mailPassword;
 
     @Autowired
     public PasswordResetService(UserRepository users, PasswordResetRequestRepository requests,
-            NotificationService notifications, PasswordEncoder passwordEncoder, JavaMailSender mailSender,
+            NotificationService notifications, PasswordEncoder passwordEncoder, EmailSender emailSender,
             PasswordResetRateLimiter rateLimiter,
-            @Value("${app.password-reset.hmac-secret:}") String hmacSecret,
-            @Value("${spring.mail.username:}") String mailUsername,
-            @Value("${spring.mail.password:}") String mailPassword) {
-        this(users, requests, notifications, passwordEncoder, mailSender, rateLimiter,
-                hmacSecret, mailUsername, mailPassword, new SecureRandom(), Clock.systemUTC());
+            @Value("${app.password-reset.hmac-secret:}") String hmacSecret) {
+        this(users, requests, notifications, passwordEncoder, emailSender, rateLimiter,
+                hmacSecret, new SecureRandom(), Clock.systemUTC());
     }
 
     public PasswordResetService(UserRepository users, PasswordResetRequestRepository requests,
-            NotificationService notifications, PasswordEncoder passwordEncoder, JavaMailSender mailSender,
-            PasswordResetRateLimiter rateLimiter, String hmacSecret, String mailUsername, String mailPassword,
+            NotificationService notifications, PasswordEncoder passwordEncoder, EmailSender emailSender,
+            PasswordResetRateLimiter rateLimiter, String hmacSecret,
             SecureRandom random, Clock clock) {
         this.users = users;
         this.requests = requests;
         this.notifications = notifications;
         this.passwordEncoder = passwordEncoder;
-        this.mailSender = mailSender;
+        this.emailSender = emailSender;
         this.rateLimiter = rateLimiter;
         this.hmacSecret = hmacSecret;
-        this.mailUsername = mailUsername;
-        this.mailPassword = mailPassword;
         this.random = random;
         this.clock = clock;
     }
@@ -132,7 +124,7 @@ public class PasswordResetService {
             throw new InvalidOperationException("Temporary passwords must be 12 to 128 characters.");
         }
         if (!mailConfigured()) {
-            LOGGER.warn("Temporary password email was not sent because SMTP credentials are not configured.");
+            LOGGER.warn("Temporary password email was not sent because the selected email provider is not configured.");
             throw new InvalidOperationException("Email delivery is unavailable. The request remains pending.");
         }
         User user = users.lockById(request.getUser().getId())
@@ -143,15 +135,11 @@ public class PasswordResetService {
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime expiry = now.plus(TEMPORARY_PASSWORD_LIFETIME);
         String encoded = passwordEncoder.encode(rawPassword);
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(mailUsername);
-        message.setTo(user.getEmail());
-        message.setSubject("Your HireTrack temporary password");
-        message.setText("An administrator approved your HireTrack password reset request. Your temporary password is:\n\n"
+        String message = "An administrator approved your HireTrack password reset request. Your temporary password is:\n\n"
                 + rawPassword + "\n\nIt expires in 15 minutes. Sign in using your usual role-specific login page, then immediately choose a new password.\n"
-                + "If you did not request this, contact HireTrack support.");
+                + "If you did not request this, contact HireTrack support.";
         try {
-            mailSender.send(message);
+            emailSender.send(user.getEmail(), "Your HireTrack temporary password", message);
         } catch (RuntimeException deliveryFailure) {
             LOGGER.warn("Temporary password email delivery failed ({}).", deliveryFailure.getClass().getSimpleName());
             throw new InvalidOperationException("Email delivery failed. The request remains pending.");
@@ -202,8 +190,7 @@ public class PasswordResetService {
     private PasswordResetRequestResponse genericResponse() { return new PasswordResetRequestResponse(GENERIC_MESSAGE); }
 
     private boolean mailConfigured() {
-        return mailSender != null && mailUsername != null && !mailUsername.isBlank()
-                && mailPassword != null && !mailPassword.isBlank();
+        return emailSender != null && emailSender.isConfigured();
     }
 
     private String hmac(String value) {

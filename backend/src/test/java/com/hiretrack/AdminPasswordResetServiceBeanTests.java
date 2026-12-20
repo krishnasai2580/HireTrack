@@ -10,12 +10,12 @@ import com.hiretrack.service.AdminPasswordResetService;
 import com.hiretrack.service.NotificationService;
 import com.hiretrack.service.PasswordResetService;
 import com.hiretrack.service.PasswordResetRateLimiter;
+import com.hiretrack.service.EmailSender;
 import java.lang.reflect.Proxy;
 import java.security.SecureRandom;
 import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -53,8 +53,7 @@ class AdminPasswordResetServiceBeanTests {
 
     private static PasswordResetService passwordResetService() {
         return new PasswordResetService(null, null, (NotificationService) null, null,
-                (JavaMailSender) null, new PasswordResetRateLimiter(), "", "", "",
-                new SecureRandom(), Clock.systemUTC());
+                (EmailSender) null, new PasswordResetRateLimiter(), "", new SecureRandom(), Clock.systemUTC());
     }
 
     @SuppressWarnings("unchecked")

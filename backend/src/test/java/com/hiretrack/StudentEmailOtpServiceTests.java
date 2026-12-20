@@ -25,11 +25,11 @@ import com.hiretrack.exception.OtpDeliveryUnavailableException;
 import com.hiretrack.repository.StudentEmailOtpChallengeRepository;
 import com.hiretrack.repository.StudentProfileRepository;
 import com.hiretrack.service.StudentEmailOtpService;
+import com.hiretrack.service.EmailDeliveryException;
+import com.hiretrack.service.EmailSender;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
-import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 
 class StudentEmailOtpServiceTests {
     private static final Long USER_ID = 42L;
@@ -161,16 +161,15 @@ class StudentEmailOtpServiceTests {
         final List<StudentEmailOtpChallenge> store = new ArrayList<>();
         final AtomicBoolean failMail = new AtomicBoolean();
         final AtomicRef<SimpleMailMessage> mail = new AtomicRef<>();
-        final JavaMailSender sender = (JavaMailSender) Proxy.newProxyInstance(JavaMailSender.class.getClassLoader(),
-                new Class<?>[]{JavaMailSender.class}, (proxy, method, args) -> {
-                    if (method.getName().equals("send") && args != null && args.length == 1
-                            && args[0] instanceof SimpleMailMessage simple) {
-                        if (failMail.get()) throw new MailSendException("mail delivery failed");
-                        mail.set(simple);
-                        return null;
-                    }
-                    return null;
-                });
+        final EmailSender sender = new EmailSender() {
+            @Override public boolean isConfigured() { return true; }
+            @Override public void send(String to, String subject, String text) {
+                if (failMail.get()) throw new EmailDeliveryException();
+                SimpleMailMessage sent = new SimpleMailMessage();
+                sent.setTo(to); sent.setSubject(subject); sent.setText(text);
+                mail.set(sent);
+            }
+        };
         final StudentProfileRepository profiles = fake(StudentProfileRepository.class,
                 "lockByUserId", args -> Optional.of(profile));
         final StudentEmailOtpChallengeRepository challenges = (StudentEmailOtpChallengeRepository)
@@ -204,8 +203,12 @@ class StudentEmailOtpServiceTests {
 
         Fixture(String mailPassword) {
             setField(profile, "id", 7L);
-            service = new StudentEmailOtpService(profiles, challenges, sender,
-                    HMAC_SECRET, "no-reply@example.com", mailPassword, fixedRandom(), clock);
+            EmailSender configuredSender = new EmailSender() {
+                @Override public boolean isConfigured() { return mailPassword != null && !mailPassword.isBlank(); }
+                @Override public void send(String to, String subject, String text) { sender.send(to, subject, text); }
+            };
+            service = new StudentEmailOtpService(profiles, challenges, configuredSender,
+                    HMAC_SECRET, fixedRandom(), clock);
         }
 
         private Optional<StudentEmailOtpChallenge> latest(Long profileId, String email) {

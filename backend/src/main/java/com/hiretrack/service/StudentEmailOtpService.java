@@ -20,9 +20,6 @@ import com.hiretrack.repository.StudentEmailOtpChallengeRepository;
 import com.hiretrack.repository.StudentProfileRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.mail.MailException;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.Logger;
@@ -39,32 +36,24 @@ public class StudentEmailOtpService {
 
     private final StudentProfileRepository profiles;
     private final StudentEmailOtpChallengeRepository challenges;
-    private final JavaMailSender mailSender;
+    private final EmailSender emailSender;
     private final SecureRandom random;
     private final Clock clock;
     private final String hmacSecret;
-    private final String mailUsername;
-    private final String mailPassword;
 
     @Autowired
     public StudentEmailOtpService(StudentProfileRepository profiles,
-            StudentEmailOtpChallengeRepository challenges, JavaMailSender mailSender,
-            @Value("${app.otp.hmac-secret:}") String hmacSecret,
-            @Value("${spring.mail.username:}") String mailUsername,
-            @Value("${spring.mail.password:}") String mailPassword) {
-        this(profiles, challenges, mailSender, hmacSecret, mailUsername, mailPassword,
-                new SecureRandom(), Clock.systemUTC());
+            StudentEmailOtpChallengeRepository challenges, EmailSender emailSender,
+            @Value("${app.otp.hmac-secret:}") String hmacSecret) {
+        this(profiles, challenges, emailSender, hmacSecret, new SecureRandom(), Clock.systemUTC());
     }
 
     public StudentEmailOtpService(StudentProfileRepository profiles, StudentEmailOtpChallengeRepository challenges,
-            JavaMailSender mailSender, String hmacSecret, String mailUsername, String mailPassword,
-            SecureRandom random, Clock clock) {
+            EmailSender emailSender, String hmacSecret, SecureRandom random, Clock clock) {
         this.profiles = profiles;
         this.challenges = challenges;
-        this.mailSender = mailSender;
+        this.emailSender = emailSender;
         this.hmacSecret = hmacSecret;
-        this.mailUsername = mailUsername;
-        this.mailPassword = mailPassword;
         this.random = random;
         this.clock = clock;
     }
@@ -85,18 +74,14 @@ public class StudentEmailOtpService {
                 >= MAX_SENDS_PER_WINDOW) {
             throw new ConflictException("The verification code request limit has been reached. Try again later.");
         }
-        requireMailConfiguration();
+        requireEmailConfiguration();
         String otp = String.format("%06d", random.nextInt(1_000_000));
         LocalDateTime expiresAt = now.plus(OTP_LIFETIME);
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(mailUsername);
-        message.setTo(email);
-        message.setSubject("HireTrack email verification code");
-        message.setText("Your HireTrack email verification code is " + otp
-                + ". It expires in five minutes. If you did not request this code, you can ignore this message.");
+        String message = "Your HireTrack email verification code is " + otp
+                + ". It expires in five minutes. If you did not request this code, you can ignore this message.";
         try {
-            mailSender.send(message);
-        } catch (MailException | IllegalStateException exception) {
+            emailSender.send(email, "HireTrack email verification code", message);
+        } catch (RuntimeException exception) {
             LOGGER.warn("Student email OTP delivery failed ({}).", exception.getClass().getSimpleName());
             // No challenge has been persisted or invalidated when delivery fails.
             throw new OtpDeliveryUnavailableException();
@@ -148,10 +133,9 @@ public class StudentEmailOtpService {
                 profile.getId(), email).map(StudentEmailOtpChallenge::getVerifiedAt);
     }
 
-    private void requireMailConfiguration() {
-        if (mailSender == null || mailUsername == null || mailUsername.isBlank()
-                || mailPassword == null || mailPassword.isBlank()) {
-            LOGGER.warn("Student email OTP delivery is unavailable because SMTP credentials are not configured.");
+    private void requireEmailConfiguration() {
+        if (emailSender == null || !emailSender.isConfigured()) {
+            LOGGER.warn("Student email OTP delivery is unavailable because the selected email provider is not configured.");
             throw new OtpDeliveryUnavailableException();
         }
     }

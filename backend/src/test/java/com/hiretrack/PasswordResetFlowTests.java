@@ -24,6 +24,8 @@ import com.hiretrack.service.AuthenticationService;
 import com.hiretrack.service.NotificationService;
 import com.hiretrack.service.PasswordResetRateLimiter;
 import com.hiretrack.service.PasswordResetService;
+import com.hiretrack.service.EmailDeliveryException;
+import com.hiretrack.service.EmailSender;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
@@ -40,7 +42,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
-import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -252,12 +253,17 @@ class PasswordResetFlowTests {
                     "saveAndFlush", a -> { AdminPasswordResetRequest value = (AdminPasswordResetRequest)a[0]; if (value.getId() == null) { setIdQuietly(value, 900 + allRequests.size()); allRequests.add(value); requestCreates.incrementAndGet(); } request.set(value); return value; },
                     "save", a -> { AdminPasswordResetRequest value = (AdminPasswordResetRequest)a[0]; if (!allRequests.contains(value)) allRequests.add(value); request.set(value); return value; },
                     "lockById", a -> allRequests.stream().filter(r -> Long.valueOf(((Number)a[0]).longValue()).equals(r.getId())).findFirst()));
-            JavaMailSender sender = proxy(JavaMailSender.class, Map.of("send", a -> {
-                if (this.failMail) throw new MailSendException("simulated delivery failure");
-                mail.set((SimpleMailMessage)a[0]); return null;
-            }));
+            EmailSender sender = new EmailSender() {
+                @Override public boolean isConfigured() { return true; }
+                @Override public void send(String to, String subject, String text) {
+                    if (Fixture.this.failMail) throw new EmailDeliveryException();
+                    SimpleMailMessage sent = new SimpleMailMessage();
+                    sent.setTo(to); sent.setSubject(subject); sent.setText(text);
+                    mail.set(sent);
+                }
+            };
             service = new PasswordResetService(users, requests, notificationService, encoder, sender, limiter,
-                    HMAC_SECRET, "sender@example.test", "test-mail-password", new java.security.SecureRandom(), clock);
+                    HMAC_SECRET, new java.security.SecureRandom(), clock);
             adminService = new AdminPasswordResetService(requests, users, service, clock);
         }
         LocalDateTime now() { return LocalDateTime.ofInstant(NOW, ZoneOffset.UTC); }

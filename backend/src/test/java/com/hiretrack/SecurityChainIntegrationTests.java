@@ -623,14 +623,21 @@ class SecurityChainIntegrationTests {
             CompanyService.class, RecruiterProfileService.class, RecruiterWorkspaceService.class,
             ApplicationService.class, InterviewService.class, NotificationService.class, AdminManagementService.class, GlobalExceptionHandler.class})
     static class TestSecurityConfiguration {
+        @Bean com.hiretrack.service.EmailSender emailSender() {
+            return new com.hiretrack.service.EmailSender() {
+                @Override public boolean isConfigured() { return true; }
+                @Override public void send(String to, String subject, String text) { }
+            };
+        }
         @Bean AdminPasswordResetService adminPasswordResetService(
                 com.hiretrack.repository.PasswordResetRequestRepository requests, UserRepository users,
                 com.hiretrack.service.PasswordResetService passwordResets) {
             return new AdminPasswordResetService(requests, users, passwordResets);
         }
         @Bean com.hiretrack.service.PasswordResetService passwordResetService() {
-            return new com.hiretrack.service.PasswordResetService(null, null, null, null, null, null,
-                    "", "", "", new java.security.SecureRandom(), java.time.Clock.systemUTC()) {
+            return new com.hiretrack.service.PasswordResetService(null, null, null, null,
+                    (com.hiretrack.service.EmailSender) null, null, "", new java.security.SecureRandom(),
+                    java.time.Clock.systemUTC()) {
                 @Override public String generateTemporaryPassword() { return "A".repeat(43); }
             };
         }

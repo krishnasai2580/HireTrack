@@ -15,6 +15,7 @@ import com.hiretrack.repository.PasswordResetRequestRepository;
 import com.hiretrack.repository.UserRepository;
 import com.hiretrack.service.AdminPasswordResetService;
 import com.hiretrack.service.PasswordResetService;
+import com.hiretrack.service.EmailSender;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.Map;
@@ -104,8 +105,8 @@ class AdminPasswordResetWorkflowTests {
                     return args[0];
                 }));
         UserRepository users = proxy(UserRepository.class, Map.of("findById", args -> Optional.of(admin)));
-        PasswordResetService issuer = new PasswordResetService(null, null, null, null, null, null,
-                "", "", "", new java.security.SecureRandom(), Clock.systemUTC()) {
+        PasswordResetService issuer = new PasswordResetService(null, null, null, null, (EmailSender) null, null,
+                "", new java.security.SecureRandom(), Clock.systemUTC()) {
             @Override public void issueTemporaryPassword(AdminPasswordResetRequest target, User reviewer, String password) {
                 issues.incrementAndGet();
                 target.approveWithTemporaryCredential(reviewer, java.time.LocalDateTime.now().plusMinutes(15),

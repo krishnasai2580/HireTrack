@@ -31,6 +31,10 @@ class MailConfigurationTests {
                 .isEqualTo("${MAIL_SMTP_AUTH:true}");
         assertThat(properties.getProperty("spring.mail.properties.mail.smtp.starttls.enable"))
                 .isEqualTo("${MAIL_SMTP_STARTTLS_ENABLE:true}");
+        assertThat(properties.getProperty("hiretrack.mail.provider")).isEqualTo("${MAIL_PROVIDER:smtp}");
+        assertThat(properties.getProperty("app.mail.resend.api-key")).isEqualTo("${RESEND_API_KEY:}");
+        assertThat(properties.getProperty("app.mail.resend.from-email")).isEqualTo("${RESEND_FROM_EMAIL:}");
+        assertThat(properties.getProperty("app.mail.resend.from-name")).isEqualTo("${RESEND_FROM_NAME:}");
 
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().addFirst(new MapPropertySource("testMailEnvironment", Map.of(
