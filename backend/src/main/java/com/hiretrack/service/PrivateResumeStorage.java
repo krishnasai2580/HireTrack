@@ -19,27 +19,27 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
-/** Private PDF resume storage backed by the local filesystem or private R2 objects. */
+/** Private PDF resume storage backed by the local filesystem or a private object store. */
 @Component
 public class PrivateResumeStorage {
     public static final long MAX_FILE_SIZE = StudentProfile.MAX_RESUME_FILE_SIZE;
     private static final String R2_PREFIX = "resumes";
     private final Path root;
-    private final R2PrivateObjectStore r2;
+    private final PrivateObjectStore remote;
 
     @Autowired
     public PrivateResumeStorage(
             @Value("${hiretrack.resume.storage-dir:${hiretrack.company-documents.storage-dir:./private-company-documents}/resumes}") String directory,
             @Value("${hiretrack.storage.provider:local}") String provider,
-            ObjectProvider<R2PrivateObjectStore> r2ObjectStore) {
+            ObjectProvider<PrivateObjectStore> remoteObjectStore) {
         root = Path.of(directory).toAbsolutePath().normalize();
-        this.r2 = selectR2(provider, r2ObjectStore);
+        this.remote = selectRemote(provider, remoteObjectStore);
     }
 
     /** Local-only constructor retained for isolated storage tests and callers. */
     public PrivateResumeStorage(String directory) {
         root = Path.of(directory).toAbsolutePath().normalize();
-        this.r2 = null;
+        this.remote = null;
     }
 
     public StoredResume store(MultipartFile upload) {
@@ -64,8 +64,8 @@ public class PrivateResumeStorage {
                 throw new InvalidOperationException("The resume must be a valid PDF file.");
             }
             String key = UUID.randomUUID().toString();
-            if (r2 != null) {
-                r2.put(R2_PREFIX, key, content, "application/pdf");
+            if (remote != null) {
+                remote.put(R2_PREFIX, key, content, "application/pdf");
             } else {
                 Files.createDirectories(root);
                 Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -85,23 +85,25 @@ public class PrivateResumeStorage {
     public byte[] read(String key) {
         try {
             UUID.fromString(key);
-            return r2 != null ? r2.read(R2_PREFIX, key) : Files.readAllBytes(resolve(key));
+            return remote != null ? remote.read(R2_PREFIX, key) : Files.readAllBytes(resolve(key));
         } catch (RuntimeException | IOException exception) { throw new ResumeStorageException(); }
     }
 
     public void delete(String key) {
         try {
             UUID.fromString(key);
-            if (r2 != null) r2.delete(R2_PREFIX, key);
+            if (remote != null) remote.delete(R2_PREFIX, key);
             else Files.deleteIfExists(resolve(key));
         } catch (RuntimeException | IOException exception) { throw new ResumeStorageException(); }
     }
 
-    private static R2PrivateObjectStore selectR2(String provider, ObjectProvider<R2PrivateObjectStore> store) {
+    private static PrivateObjectStore selectRemote(String provider, ObjectProvider<PrivateObjectStore> store) {
         if ("local".equalsIgnoreCase(provider)) return null;
-        if (!"r2".equalsIgnoreCase(provider)) throw new IllegalStateException("FILE_STORAGE_PROVIDER must be local or r2.");
-        R2PrivateObjectStore configured = store.getIfAvailable();
-        if (configured == null) throw new IllegalStateException("R2 storage is enabled but not configured.");
+        if (!"r2".equalsIgnoreCase(provider) && !"supabase".equalsIgnoreCase(provider)) {
+            throw new IllegalStateException("FILE_STORAGE_PROVIDER must be local, r2, or supabase.");
+        }
+        PrivateObjectStore configured = store.getIfAvailable();
+        if (configured == null) throw new IllegalStateException("Private object storage is enabled but not configured.");
         return configured;
     }
 

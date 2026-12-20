@@ -1,5 +1,7 @@
 # Private file storage with Cloudflare R2
 
+Cloudflare R2 remains a supported fallback. HireTrack also supports Supabase Storage through its S3-compatible endpoint when `FILE_STORAGE_PROVIDER=supabase`; see [the Supabase S3 storage guide](supabase-s3-private-storage.md). Keep this R2 configuration and its source objects until any provider cutover copy is verified.
+
 HireTrack supports local private filesystem storage for development and Cloudflare R2 for deployment. The default is local storage (`FILE_STORAGE_PROVIDER=local`); no R2 credentials are needed for local development. R2 is selected explicitly with `FILE_STORAGE_PROVIDER=r2`.
 
 All resume, student educational-verification, and company-verification files continue through the existing validation, metadata, ownership, and authorization services. R2 objects are written to the configured bucket under `resumes/<UUID>` or `verification-documents/<UUID>`. Database storage keys remain opaque UUIDs. Downloads continue through authenticated backend endpoints; no public URLs or presigned URLs are generated. The application does not set an object ACL. Keep the R2 bucket private and do not enable public bucket access or public custom domains.

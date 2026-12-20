@@ -1,0 +1,9 @@
+.git
+.m2
+.maven-cache
+target
+private-company-documents
+private-resumes
+*.log
+.env
+.env.*

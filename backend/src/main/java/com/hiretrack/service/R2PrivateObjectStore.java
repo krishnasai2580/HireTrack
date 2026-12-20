@@ -10,7 +10,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 /** Private Cloudflare R2 object access. No public ACLs or object URLs are created. */
-public final class R2PrivateObjectStore {
+public final class R2PrivateObjectStore implements PrivateObjectStore {
     private final S3Client client;
     private final String bucket;
 
@@ -19,6 +19,7 @@ public final class R2PrivateObjectStore {
         this.bucket = Objects.requireNonNull(bucket);
     }
 
+    @Override
     public void put(String prefix, String key, byte[] content, String contentType) {
         client.putObject(PutObjectRequest.builder()
                 .bucket(bucket)
@@ -27,6 +28,7 @@ public final class R2PrivateObjectStore {
                 .build(), RequestBody.fromBytes(content));
     }
 
+    @Override
     public byte[] read(String prefix, String key) {
         ResponseBytes<GetObjectResponse> result = client.getObjectAsBytes(GetObjectRequest.builder()
                 .bucket(bucket)
@@ -35,6 +37,7 @@ public final class R2PrivateObjectStore {
         return result.asByteArray();
     }
 
+    @Override
     public void delete(String prefix, String key) {
         client.deleteObject(DeleteObjectRequest.builder()
                 .bucket(bucket)
